@@ -1,47 +1,51 @@
 export type Transform<T> = (data: T[]) => T[];
 
-export type Where<T> = <K extends keyof T>(key: K, value: T[K]) => Transform<T>;
-
-export const where: Where<any> = (key, value) => (data) => 
-    data.filter(item => item[key] === value);
-
-export type Sort<T> = <K extends keyof T>(key: K) => Transform<T>;
-
-export const sort: Sort<any> = (key) => (data) => 
-    [...data].sort((a, b) => {
-        if (a[key] < b[key]) return -1;
-        if (a[key] > b[key]) return 1;
-        return 0;
-    });
-
 export type Group<T, K extends keyof T> = {
-    key: T[K];
-    items: T[];
+  key: T[K];
+  items: T[];
 };
 
-export type GroupBy<T> = <K extends keyof T>(key: K) => (data: T[]) => Group<T, K>[];
-
-export const groupBy: GroupBy<any> = (key) => (data) => {
-    const map = new Map();
-    data.forEach(item => {
-        const val = item[key];
-        if (!map.has(val)) {
-            map.set(val, { key: val, items: [] });
-        }
-        map.get(val).items.push(item);
-    });
-    return Array.from(map.values());
+export type WhereOp<T> = Transform<T> & { tag: 'where' };
+export const where = <T, K extends keyof T>(key: K, value: T[K]): WhereOp<T> => {
+  const fn = (data: T[]) => data.filter((item) => item[key] === value);
+  return Object.assign(fn, { tag: 'where' as const });
+};
+export type GroupByOp<T, K extends keyof T> = ((data: T[]) => Group<T, K>[]) & { tag: 'groupBy' };
+export const sort = <V>(key: keyof V): SortOp<V> => {
+  const fn = (data: V[]) => [...data].sort((a, b) => (a[key] > b[key] ? 1 : -1));
+  return Object.assign(fn, { tag: 'sort' as const });
 };
 
-export type GroupTransform<T, K extends keyof T> = (groups: Group<T, K>[]) => Group<T, K>[];
+export type HavingOp<T, K extends keyof T> = ((data: Group<T, K>[]) => Group<T, K>[]) & { tag: 'having' };
+export const groupBy = <T, K extends keyof T>(key: K): GroupByOp<T, K> => {
+  const fn = (data: T[]) => {
+    const result = data.reduce((acc, item) => {
+      const val = item[key] as any;
+      if (!acc[val]) acc[val] = { key: item[key], items: [] };
+      acc[val].items.push(item);
+      return acc;
+    }, {} as any);
+    return Object.values(result);
+  };
+  return Object.assign(fn, { tag: 'groupBy' as const });
+};
 
-export type Having<T> = <K extends keyof T>(predicate: (group: Group<T, K>) => boolean) => GroupTransform<T, K>;
+export type SortOp<V> = ((data: V[]) => V[]) & { tag: 'sort' };
+export const having = <T, K extends keyof T>(predicate: (group: Group<T, K>) => boolean): HavingOp<T, K> => {
+  const fn = (groups: Group<T, K>[]) => groups.filter(predicate);
+  return Object.assign(fn, { tag: 'having' as const });
+};
 
-export const having: Having<any> = (predicate) => (groups) => 
-    groups.filter(predicate);
 
-export function query<T>(...steps: Function[]) {
-    return (initialData: T[]): any => {
-        return steps.reduce((currentData, step) => step(currentData), initialData);
-    };
+export function query<T, K extends keyof T = any>(
+  ...transforms: [
+    ...WhereOp<T>[],
+    ...GroupByOp<T, K>[], 
+    ...HavingOp<T, K>[],
+    ...SortOp<any>[]
+  ]
+): (data: T[]) => any {
+  return (data: T[]) => {
+    return transforms.reduce((currentData, nextTransform) => nextTransform(currentData as any), data as any);
+  };
 }
