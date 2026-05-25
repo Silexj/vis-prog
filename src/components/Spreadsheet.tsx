@@ -4,8 +4,6 @@ import { SpreadsheetHeader } from './SpreadsheetHeader'
 import { SpreadsheetRow } from './SpreadsheetRow'
 import {
   getCellRange,
-  colToNumber,
-  numberToCol,
   parseCellCoordinate,
 } from '../utils/formulaParser'
 import {
