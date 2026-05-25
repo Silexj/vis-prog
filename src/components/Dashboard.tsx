@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react'
+import { useAppDispatch, useAppSelector } from '../store/hooks'
+import { fetchDocumentsThunk } from '../store/documentsSlice'
 import { documentService } from '../services/documentService'
 import type { DocumentData } from '../services/documentService'
 
@@ -7,7 +9,9 @@ type DashboardProps = {
 }
 
 export function Dashboard({ onSelectDocument }: DashboardProps) {
-  const [documents, setDocuments] = useState<DocumentData[]>([])
+  const dispatch = useAppDispatch()
+  const documents = useAppSelector((state) => state.documents.list)
+
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newRows, setNewRows] = useState(100)
@@ -16,13 +20,8 @@ export function Dashboard({ onSelectDocument }: DashboardProps) {
   const [editingName, setEditingName] = useState('')
 
   useEffect(() => {
-    loadDocuments()
-  }, [])
-
-  const loadDocuments = () => {
-    const docs = documentService.getDocuments()
-    setDocuments(docs)
-  }
+    dispatch(fetchDocumentsThunk())
+  }, [dispatch])
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault()
@@ -31,19 +30,19 @@ export function Dashboard({ onSelectDocument }: DashboardProps) {
     setNewName('')
     setNewRows(100)
     setNewCols(26)
-    loadDocuments()
+    dispatch(fetchDocumentsThunk())
   }
 
   const handleDelete = (id: string, name: string) => {
     if (window.confirm(`Вы уверены, что хотите удалить документ "${name}"?`)) {
       documentService.deleteDocument(id)
-      loadDocuments()
+      dispatch(fetchDocumentsThunk())
     }
   }
 
   const handleDuplicate = (id: string) => {
     documentService.duplicateDocument(id)
-    loadDocuments()
+    dispatch(fetchDocumentsThunk())
   }
 
   const startRename = (doc: DocumentData) => {
@@ -54,7 +53,7 @@ export function Dashboard({ onSelectDocument }: DashboardProps) {
   const handleRename = (id: string) => {
     documentService.updateDocument(id, { name: editingName })
     setEditingDocId(null)
-    loadDocuments()
+    dispatch(fetchDocumentsThunk())
   }
 
   return (

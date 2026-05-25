@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react'
+import { useAppDispatch, useAppSelector } from '../store/hooks'
 import { SpreadsheetHeader } from './SpreadsheetHeader'
 import { SpreadsheetRow } from './SpreadsheetRow'
 import {
@@ -7,7 +8,23 @@ import {
   numberToCol,
   parseCellCoordinate,
 } from '../utils/formulaParser'
-import { documentService } from '../services/documentService'
+import {
+  setSpreadsheetData,
+  updateCell,
+  setActiveCell,
+  setSelectedRange,
+  setEditingCell,
+  resizeColumn,
+  resizeRow,
+  insertRowAction,
+  deleteRowAction,
+  insertColumnAction,
+  deleteColumnAction,
+  undo,
+  redo,
+} from '../store/spreadsheetSlice'
+import { fetchDocumentThunk, saveDocumentThunk } from '../store/documentsSlice'
+import { setIsDirty } from '../store/uiSlice'
 import { exportToCsv, exportToJson, importCsv } from '../utils/csvJsonHelper'
 
 const DEFAULT_ROW_HEIGHT = 25
@@ -20,16 +37,22 @@ type SpreadsheetProps = {
 }
 
 export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
-  const [cells, setCells] = useState<Record<string, string>>({})
-  const [activeCell, setActiveCell] = useState('A1')
-  const [selectedRange, setSelectedRange] = useState<string[]>(['A1'])
-  const [editingCell, setEditingCell] = useState<string | null>(null)
+  const dispatch = useAppDispatch()
 
-  const [columns, setColumns] = useState<string[]>([])
-  const [rows, setRows] = useState<number[]>([])
+  const cells = useAppSelector((state) => state.spreadsheet.cells)
+  const activeCell = useAppSelector((state) => state.spreadsheet.activeCell)
+  const selectedRange = useAppSelector((state) => state.spreadsheet.selectedRange)
+  const editingCell = useAppSelector((state) => state.spreadsheet.editingCell)
+  const columns = useAppSelector((state) => state.spreadsheet.columns)
+  const rows = useAppSelector((state) => state.spreadsheet.rows)
+  const colWidths = useAppSelector((state) => state.spreadsheet.colWidths)
+  const rowHeights = useAppSelector((state) => state.spreadsheet.rowHeights)
+  const pastLength = useAppSelector((state) => state.spreadsheet.past.length)
+  const futureLength = useAppSelector((state) => state.spreadsheet.future.length)
 
-  const [colWidths, setColWidths] = useState<Record<string, number>>({})
-  const [rowHeights, setRowHeights] = useState<Record<number, number>>({})
+  const docName = useAppSelector((state) => state.documents.activeDocumentName)
+  const saveStatus = useAppSelector((state) => state.ui.saveStatus)
+  const isDirty = useAppSelector((state) => state.ui.isDirty)
 
   const [scrollTop, setScrollTop] = useState(0)
   const [contextMenu, setContextMenu] = useState<{
@@ -39,42 +62,12 @@ export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
     id: string
   } | null>(null)
 
-  const [docName, setDocName] = useState('')
-  const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved')
-  const [isDirty, setIsDirty] = useState(false)
-
   const tableContainerRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const debounceTimerRef = useRef<any>(null)
 
   useEffect(() => {
-    const doc = documentService.getDocument(documentId)
-    if (doc) {
-      setDocName(doc.name)
-      setCells(doc.cells)
-      setRows(Array.from({ length: doc.rowsCount }, (_, i) => i + 1))
-      setColumns(Array.from({ length: doc.columnsCount }, (_, i) => numberToCol(i + 1)))
-      setIsDirty(false)
-      setSaveStatus('saved')
-    }
-  }, [documentId])
-
-  useEffect(() => {
-    if (isDirty) {
-      setSaveStatus('saving')
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current)
-      }
-      debounceTimerRef.current = setTimeout(() => {
-        saveDocumentData()
-      }, 500)
-    }
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current)
-      }
-    }
-  }, [cells, rows, columns, isDirty])
+    dispatch(fetchDocumentThunk(documentId))
+  }, [documentId, dispatch])
 
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -91,15 +84,18 @@ export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault()
-        if (debounceTimerRef.current) {
-          clearTimeout(debounceTimerRef.current)
-        }
-        saveDocumentData()
+        dispatch(saveDocumentThunk())
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+        e.preventDefault()
+        dispatch(undo())
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'y') {
+        e.preventDefault()
+        dispatch(redo())
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [cells, rows, columns, isDirty])
+  }, [dispatch])
 
   useEffect(() => {
     const handleGlobalClick = () => {
@@ -108,26 +104,6 @@ export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
     window.addEventListener('click', handleGlobalClick)
     return () => window.removeEventListener('click', handleGlobalClick)
   }, [])
-
-  const saveDocumentData = () => {
-    try {
-      setSaveStatus('saving')
-      documentService.updateDocument(documentId, {
-        cells,
-        rowsCount: rows.length,
-        columnsCount: columns.length,
-      })
-      setSaveStatus('saved')
-      setIsDirty(false)
-    } catch {
-      setSaveStatus('error')
-    }
-  }
-
-  const handleCellChange = (updater: (prev: Record<string, string>) => Record<string, string>) => {
-    setCells(updater)
-    setIsDirty(true)
-  }
 
   const { startRowIndex, endRowIndex, offsetTop, offsetBottom } = useMemo(() => {
     if (rows.length === 0) {
@@ -175,39 +151,32 @@ export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
   }
 
   const handleCellClick = (cellId: string, shiftKey: boolean) => {
-    setEditingCell(null)
+    dispatch(setEditingCell(null))
     if (shiftKey && activeCell) {
       const range = getCellRange(activeCell, cellId)
-      setSelectedRange(range)
+      dispatch(setSelectedRange(range))
     } else {
-      setActiveCell(cellId)
-      setSelectedRange([cellId])
+      dispatch(setActiveCell(cellId))
+      dispatch(setSelectedRange([cellId]))
     }
   }
 
   const handleCellDoubleClick = (cellId: string) => {
-    setEditingCell(cellId)
+    dispatch(setEditingCell(cellId))
   }
 
   const handleCellSave = (cellId: string, value: string) => {
-    handleCellChange((prev) => ({
-      ...prev,
-      [cellId]: value,
-    }))
-    setEditingCell(null)
+    dispatch(updateCell({ id: cellId, val: value }))
+    dispatch(setEditingCell(null))
   }
 
   const handleCellCancel = () => {
-    setEditingCell(null)
+    dispatch(setEditingCell(null))
   }
 
   const handleFormulaBarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!activeCell) return
-    const val = e.target.value
-    handleCellChange((prev) => ({
-      ...prev,
-      [activeCell]: val,
-    }))
+    dispatch(updateCell({ id: activeCell, val: e.target.value }))
   }
 
   const handleColResizeStart = (colName: string, e: React.MouseEvent) => {
@@ -217,10 +186,7 @@ export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
       const diff = moveEvent.clientX - startX
-      setColWidths((prev) => ({
-        ...prev,
-        [colName]: Math.max(40, startWidth + diff),
-      }))
+      dispatch(resizeColumn({ col: colName, width: Math.max(40, startWidth + diff) }))
     }
 
     const handleMouseUp = () => {
@@ -239,10 +205,7 @@ export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
       const diff = moveEvent.clientY - startY
-      setRowHeights((prev) => ({
-        ...prev,
-        [rowNum]: Math.max(15, startHeight + diff),
-      }))
+      dispatch(resizeRow({ row: rowNum, height: Math.max(15, startHeight + diff) }))
     }
 
     const handleMouseUp = () => {
@@ -268,161 +231,31 @@ export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
     })
   }
 
-  const insertRow = (above: boolean) => {
+  const handleInsertRow = (above: boolean) => {
     if (!contextMenu) return
     const targetRow = parseInt(contextMenu.id, 10)
-    const targetThreshold = above ? targetRow : targetRow + 1
-
-    setRows((prev) => Array.from({ length: prev.length + 1 }, (_, i) => i + 1))
-    setIsDirty(true)
-
-    setRowHeights((prev) => {
-      const next: Record<number, number> = {}
-      Object.entries(prev).forEach(([rStr, h]) => {
-        const r = parseInt(rStr, 10)
-        if (r >= targetThreshold) {
-          next[r + 1] = h
-        } else {
-          next[r] = h
-        }
-      })
-      return next
-    })
-
-    setCells((prev) => {
-      const next: Record<string, string> = {}
-      Object.entries(prev).forEach(([cellId, val]) => {
-        const { col, row } = parseCellCoordinate(cellId)
-        if (row >= targetThreshold) {
-          next[`${col}${row + 1}`] = val
-        } else {
-          next[cellId] = val
-        }
-      })
-      return next
-    })
-
+    dispatch(insertRowAction({ above, targetRow }))
     setContextMenu(null)
   }
 
-  const deleteRow = () => {
+  const handleDeleteRow = () => {
     if (!contextMenu) return
     const targetRow = parseInt(contextMenu.id, 10)
-
-    setRows((prev) => Array.from({ length: Math.max(0, prev.length - 1) }, (_, i) => i + 1))
-    setIsDirty(true)
-
-    setRowHeights((prev) => {
-      const next: Record<number, number> = {}
-      Object.entries(prev).forEach(([rStr, h]) => {
-        const r = parseInt(rStr, 10)
-        if (r === targetRow) {
-          // skip
-        } else if (r > targetRow) {
-          next[r - 1] = h
-        } else {
-          next[r] = h
-        }
-      })
-      return next
-    })
-
-    setCells((prev) => {
-      const next: Record<string, string> = {}
-      Object.entries(prev).forEach(([cellId, val]) => {
-        const { col, row } = parseCellCoordinate(cellId)
-        if (row === targetRow) {
-          // skip
-        } else if (row > targetRow) {
-          next[`${col}${row - 1}`] = val
-        } else {
-          next[cellId] = val
-        }
-      })
-      return next
-    })
-
+    dispatch(deleteRowAction(targetRow))
     setContextMenu(null)
   }
 
-  const insertColumn = (left: boolean) => {
+  const handleInsertColumn = (left: boolean) => {
     if (!contextMenu) return
     const targetCol = contextMenu.id
-    const targetColNum = colToNumber(targetCol)
-    const targetThreshold = left ? targetColNum : targetColNum + 1
-
-    setColumns((prev) => Array.from({ length: prev.length + 1 }, (_, i) => numberToCol(i + 1)))
-    setIsDirty(true)
-
-    setColWidths((prev) => {
-      const next: Record<string, number> = {}
-      Object.entries(prev).forEach(([c, w]) => {
-        const colNum = colToNumber(c)
-        if (colNum >= targetThreshold) {
-          next[numberToCol(colNum + 1)] = w
-        } else {
-          next[c] = w
-        }
-      })
-      return next
-    })
-
-    setCells((prev) => {
-      const next: Record<string, string> = {}
-      Object.entries(prev).forEach(([cellId, val]) => {
-        const { col, row } = parseCellCoordinate(cellId)
-        const colNum = colToNumber(col)
-        if (colNum >= targetThreshold) {
-          next[`${numberToCol(colNum + 1)}${row}`] = val
-        } else {
-          next[cellId] = val
-        }
-      })
-      return next
-    })
-
+    dispatch(insertColumnAction({ left, targetCol }))
     setContextMenu(null)
   }
 
-  const deleteColumn = () => {
+  const handleDeleteColumn = () => {
     if (!contextMenu) return
     const targetCol = contextMenu.id
-    const targetColNum = colToNumber(targetCol)
-
-    setColumns((prev) => Array.from({ length: Math.max(0, prev.length - 1) }, (_, i) => numberToCol(i + 1)))
-    setIsDirty(true)
-
-    setColWidths((prev) => {
-      const next: Record<string, number> = {}
-      Object.entries(prev).forEach(([c, w]) => {
-        const colNum = colToNumber(c)
-        if (colNum === targetColNum) {
-          // skip
-        } else if (colNum > targetColNum) {
-          next[numberToCol(colNum - 1)] = w
-        } else {
-          next[c] = w
-        }
-      })
-      return next
-    })
-
-    setCells((prev) => {
-      const next: Record<string, string> = {}
-      Object.entries(prev).forEach(([cellId, val]) => {
-        const { col, row } = parseCellCoordinate(cellId)
-        const colNum = colToNumber(col)
-        if (colNum === targetColNum) {
-          // skip
-        } else if (colNum > targetColNum) {
-          next[`${numberToCol(colNum - 1)}${row}`] = val
-        } else {
-          next[cellId] = val
-        }
-      })
-      return next
-    })
-
+    dispatch(deleteColumnAction(targetCol))
     setContextMenu(null)
   }
 
@@ -455,10 +288,14 @@ export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
       const content = event.target?.result as string
       try {
         const parsed = importCsv(content)
-        setColumns(parsed.columns)
-        setRows(parsed.rows)
-        setCells(parsed.cells)
-        setIsDirty(true)
+        dispatch(
+          setSpreadsheetData({
+            cells: parsed.cells,
+            rowsCount: parsed.rows.length,
+            columnsCount: parsed.columns.length,
+          })
+        )
+        dispatch(setIsDirty(true))
       } catch {
         alert('Ошибка при импорте CSV файла.')
       }
@@ -482,6 +319,23 @@ export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
         <span className="save-status-label">
           Статус: {statusTexts[saveStatus]}
         </span>
+
+        <button
+          onClick={() => dispatch(undo())}
+          disabled={pastLength === 0}
+          className="btn"
+          style={{ marginLeft: '10px' }}
+        >
+          Отменить
+        </button>
+        <button
+          onClick={() => dispatch(redo())}
+          disabled={futureLength === 0}
+          className="btn"
+        >
+          Вернуть
+        </button>
+
         <button onClick={handleExportCsv} className="btn btn-right">
           Экспорт CSV
         </button>
@@ -570,16 +424,16 @@ export function Spreadsheet({ documentId, onBack }: SpreadsheetProps) {
         >
           {contextMenu.type === 'row' && (
             <>
-              <button onClick={() => insertRow(true)}>Вставить строку сверху</button>
-              <button onClick={() => insertRow(false)}>Вставить строку снизу</button>
-              <button onClick={deleteRow}>Удалить строку</button>
+              <button onClick={() => handleInsertRow(true)}>Вставить строку сверху</button>
+              <button onClick={() => handleInsertRow(false)}>Вставить строку снизу</button>
+              <button onClick={handleDeleteRow}>Удалить строку</button>
             </>
           )}
           {contextMenu.type === 'col' && (
             <>
-              <button onClick={() => insertColumn(true)}>Вставить столбец слева</button>
-              <button onClick={() => insertColumn(false)}>Вставить столбец справа</button>
-              <button onClick={deleteColumn}>Удалить столбец</button>
+              <button onClick={() => handleInsertColumn(true)}>Вставить столбец слева</button>
+              <button onClick={() => handleInsertColumn(false)}>Вставить столбец справа</button>
+              <button onClick={handleDeleteColumn}>Удалить столбец</button>
             </>
           )}
           {contextMenu.type === 'cell' && (

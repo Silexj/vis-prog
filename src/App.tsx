@@ -1,18 +1,24 @@
-import { useState } from 'react'
+import { useAppSelector, useAppDispatch } from './store/hooks'
+import { setActiveDocumentId } from './store/documentsSlice'
 import { Dashboard } from './components/Dashboard'
 import { Spreadsheet } from './components/Spreadsheet'
 
 function App() {
-  const [selectedDocId, setSelectedDocId] = useState<string | null>(null)
+  const dispatch = useAppDispatch()
+  const activeDocumentId = useAppSelector((state) => state.documents.activeDocumentId)
 
-  if (!selectedDocId) {
-    return <Dashboard onSelectDocument={setSelectedDocId} />
+  if (!activeDocumentId) {
+    return (
+      <Dashboard
+        onSelectDocument={(id) => dispatch(setActiveDocumentId(id))}
+      />
+    )
   }
 
   return (
     <Spreadsheet
-      documentId={selectedDocId}
-      onBack={() => setSelectedDocId(null)}
+      documentId={activeDocumentId}
+      onBack={() => dispatch(setActiveDocumentId(null))}
     />
   )
 }

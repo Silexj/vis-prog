@@ -11,7 +11,6 @@ main {
   gap: 10px;
 }
 
-/* Common buttons */
 .btn {
   padding: 6px 12px;
   font-size: 13px;
@@ -43,7 +42,6 @@ main {
   background-color: #ffd1d1;
 }
 
-/* Dashboard styles */
 .dashboard-container {
   padding: 20px;
 }
@@ -112,7 +110,6 @@ main {
   margin-top: 15px;
 }
 
-/* Modals & Forms */
 .modal-overlay {
   position: fixed;
   top: 0;
@@ -177,7 +174,6 @@ main {
   margin-top: 20px;
 }
 
-/* Spreadsheet specific styles */
 .spreadsheet-actions-bar {
   display: flex;
   gap: 10px;
